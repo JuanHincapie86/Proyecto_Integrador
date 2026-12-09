@@ -212,3 +212,5 @@ GitHub Actions compilará el firmware, lo subirá a S3 como `firmware_v1.2.0.bin
 ## Licencia
 
 MIT — ver [LICENSE](LICENSE).
+
+- Demo CI/CD Azure 2026-12-08 22:52:17
