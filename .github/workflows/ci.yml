@@ -112,7 +112,8 @@ jobs:
     # hace el codelab del cliente MQTT ve la compilacion en verde aunque todavia
     # no haya montado el almacenamiento del firmware.
     env:
-      S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+      AZURE_STORAGE_ACCOUNT: ${{ secrets.AZURE_STORAGE_ACCOUNT }}
+      AZURE_STORAGE_CONTAINER: ${{ secrets.AZURE_STORAGE_CONTAINER }}
 
     steps:
       - uses: actions/checkout@v4.2.2
@@ -168,39 +169,50 @@ jobs:
           # para un broker firmado por otra autoridad.
           ROOT_CA: ${{ secrets.ROOT_CA }}
 
-      # El bucket es privado: no hay ACL ni politica que deje leer nada desde
-      # fuera. Quien descarga lo hace con una direccion firmada, que se genera
+      # El contenedor es privado: no hay ACL ni politica que deje leer nada desde
+      # fuera. Quien descarga lo hace con una direccion firmada (SAS), que se genera
       # en el paso siguiente.
-      - name: Upload to S3
-        if: github.event_name == 'push' && env.S3_BUCKET_NAME != ''
+      - name: Upload to Azure Blob Storage
+        if: github.event_name == 'push' && env.AZURE_STORAGE_ACCOUNT != ''
         run: |
-          aws s3 cp .pio/build/esp32dev/firmware.bin "s3://$S3_BUCKET_NAME/$FIRMWARE_KEY" \
-            --content-type application/octet-stream
-          echo "Subido a s3://$S3_BUCKET_NAME/$FIRMWARE_KEY"
+          az storage blob upload \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --account-key "$AZURE_STORAGE_KEY" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
+            --file .pio/build/esp32dev/firmware.bin \
+            --name "$FIRMWARE_KEY" \
+            --content-type application/octet-stream \
+            --overwrite
+          echo "Subido a https://${AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${AZURE_STORAGE_CONTAINER}/${FIRMWARE_KEY}"
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          AZURE_STORAGE_KEY: ${{ secrets.AZURE_STORAGE_KEY }}
 
-      # Siete dias es el tope que AWS admite al firmar con las credenciales de
-      # un usuario. Por eso existe el trabajo refrescar-el-aviso: vuelve a
-      # firmar antes de que esta direccion caduque y republica el aviso
-      # retenido, de modo que una placa que estuvo apagada dos semanas se
-      # encuentre un enlace vivo y no uno muerto.
+      # Siete dias es la ventana de firma elegida (igual que en S3). Por eso existe
+      # el trabajo refrescar-el-aviso: vuelve a firmar antes de que esta direccion
+      # caduque y republica el aviso retenido, de modo que una placa que estuvo
+      # apagada dos semanas se encuentre un enlace vivo y no uno muerto.
       - name: Firmar la dirección de descarga
-        if: github.event_name == 'push' && env.S3_BUCKET_NAME != ''
+        if: github.event_name == 'push' && env.AZURE_STORAGE_ACCOUNT != ''
         run: |
-          url=$(aws s3 presign "s3://$S3_BUCKET_NAME/$FIRMWARE_KEY" --expires-in 604800)
+          EXPIRY=$(date -u -d "+7 days" +"%Y-%m-%dT%H:%M:%SZ")
+          url=$(az storage blob generate-sas \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --account-key "$AZURE_STORAGE_KEY" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
+            --name "$FIRMWARE_KEY" \
+            --permissions r \
+            --expiry "$EXPIRY" \
+            --https-only \
+            --full-uri \
+            --output tsv)
           echo "::add-mask::$url"
           echo "FIRMWARE_URL=$url" >> $GITHUB_ENV
           echo "Dirección firmada, ${#url} caracteres, válida siete días"
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          AZURE_STORAGE_KEY: ${{ secrets.AZURE_STORAGE_KEY }}
 
       - name: Publish MQTT OTA message
-        if: github.event_name == 'push' && env.S3_BUCKET_NAME != ''
+        if: github.event_name == 'push' && env.AZURE_STORAGE_ACCOUNT != ''
         run: |
           pip install 'paho-mqtt==2.2.0'
           python3 scripts/avisar_ota.py

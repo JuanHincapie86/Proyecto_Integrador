@@ -31,21 +31,24 @@ jobs:
     # asi que el nombre del bucket se sube a env del trabajo. Sin bucket no hay
     # nada que refrescar y los pasos se saltan solos.
     env:
-      S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+      AZURE_STORAGE_ACCOUNT: ${{ secrets.AZURE_STORAGE_ACCOUNT }}
+      AZURE_STORAGE_CONTAINER: ${{ secrets.AZURE_STORAGE_CONTAINER }}
 
     steps:
       - uses: actions/checkout@v4.2.2
 
       - name: Buscar la última versión publicada
-        if: env.S3_BUCKET_NAME != ''
+        if: env.AZURE_STORAGE_ACCOUNT != ''
         run: |
           # Se miran solo las versiones, no las compilaciones de paso: el
           # prefijo .../dev/ queda fuera. De las que quedan, la mas reciente.
-          clave=$(aws s3api list-objects-v2 \
-            --bucket "$S3_BUCKET_NAME" \
+          clave=$(az storage blob list \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --account-key "$AZURE_STORAGE_KEY" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
             --prefix "firmware/esp32-s3/" \
-            --query "reverse(sort_by(Contents[?!contains(Key, '/dev/')], &LastModified))[0].Key" \
-            --output text)
+            --query "reverse(sort_by([?!contains(name, '/dev/')], &properties.lastModified))[0].name" \
+            --output tsv)
           if [ -z "$clave" ] || [ "$clave" = "None" ]; then
             echo "No hay ninguna versión publicada todavía; no hay nada que refrescar."
             echo "HAY_VERSION=no" >> $GITHUB_ENV
@@ -57,24 +60,30 @@ jobs:
           echo "FIRMWARE_KEY=$clave" >> $GITHUB_ENV
           echo "FIRMWARE_VERSION=$version" >> $GITHUB_ENV
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          AZURE_STORAGE_KEY: ${{ secrets.AZURE_STORAGE_KEY }}
 
       - name: Firmar de nuevo la dirección
-        if: env.S3_BUCKET_NAME != '' && env.HAY_VERSION == 'si'
+        if: env.AZURE_STORAGE_ACCOUNT != '' && env.HAY_VERSION == 'si'
         run: |
-          url=$(aws s3 presign "s3://$S3_BUCKET_NAME/$FIRMWARE_KEY" --expires-in 604800)
+          EXPIRY=$(date -u -d "+7 days" +"%Y-%m-%dT%H:%M:%SZ")
+          url=$(az storage blob generate-sas \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --account-key "$AZURE_STORAGE_KEY" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
+            --name "$FIRMWARE_KEY" \
+            --permissions r \
+            --expiry "$EXPIRY" \
+            --https-only \
+            --full-uri \
+            --output tsv)
           echo "::add-mask::$url"
           echo "FIRMWARE_URL=$url" >> $GITHUB_ENV
           echo "Dirección firmada de nuevo, ${#url} caracteres, válida siete días"
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          AZURE_STORAGE_KEY: ${{ secrets.AZURE_STORAGE_KEY }}
 
       - name: Republicar el aviso
-        if: env.S3_BUCKET_NAME != '' && env.HAY_VERSION == 'si'
+        if: env.AZURE_STORAGE_ACCOUNT != '' && env.HAY_VERSION == 'si'
         run: |
           pip install 'paho-mqtt==2.2.0'
           python3 scripts/avisar_ota.py
