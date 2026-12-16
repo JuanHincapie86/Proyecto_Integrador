@@ -15,11 +15,11 @@ name: Refrescar el aviso de OTA
 # que volver a activarlas a mano, o lanzar este flujo desde la pestaña Actions.
 
 on:
-  schedule:
+  #schedule:
     # Dias 1, 6, 11, 16, 21, 26 y 31 de cada mes a las 06:00 UTC. El hueco mas
     # largo entre dos ejecuciones son seis dias, incluso en los meses de
     # treinta: siempre por debajo de los siete de la firma.
-    - cron: '0 6 */5 * *'
+    #- cron: '0 6 */5 * *'
   workflow_dispatch:
 
 jobs:
